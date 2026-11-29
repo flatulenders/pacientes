@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src https://ctkogpfnkhvljwgvwwyv.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
+    <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="light dark">
+    <title>Pacientes</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="main.js" defer></script>
+</head>
+<body>
+    <div class="app">
+        <main class="loginCont" id="auth">
+            <div class="loginBox">
+                <div class="auth-brand"><span class="brand-mark" aria-hidden="true"></span> Pacientes</div>
+                <form id="auth-form">
+                    <h1 id="auth-title">Iniciá sesión</h1>
+                    <p class="auth-description" id="auth-description">Accedé a tu cuaderno clínico.</p>
+                    <label id="auth-name-label" hidden>Nombre y apellido
+                        <input id="auth-name" name="name" autocomplete="name" maxlength="100" disabled>
+                    </label>
+                    <label id="auth-email-label">Correo electrónico
+                        <input type="email" class="loginUserInput" id="auth-email" name="email" autocomplete="username" required>
+                    </label>
+                    <label id="auth-password-label">Contraseña
+                        <span class="password-field">
+                            <input type="password" class="loginPassInput" id="auth-password" name="password" autocomplete="current-password" required>
+                            <button type="button" class="icon-button" id="toggle-password" aria-label="Mostrar contraseña" title="Mostrar contraseña" data-icon="eye"></button>
+                        </span>
+                    </label>
+                    <p id="auth-message" class="notice" role="status" hidden></p>
+                    <button type="submit" class="primary auth-submit" id="auth-submit">Iniciar sesión</button>
+                    <div class="auth-links">
+                        <button type="button" class="text-link" id="auth-switch">Registrarse</button>
+                        <button type="button" class="text-link secondary-link" id="auth-reset">Olvidé mi contraseña</button>
+                    </div>
+                </form>
+            </div>
+            <a class="text-link" id="online-link" href="https://flatulenders.github.io/pacientes/" hidden>Abrir Pacientes en línea</a>
+            <button type="button" class="demo-link" id="demo-start">Probar con datos ficticios</button>
+        </main>
+
+        <section class="workspace" id="workspace" hidden aria-label="Cuaderno de pacientes">
+            <header class="app-header">
+                <div class="workspace-picker">
+                    <button class="workspace-button" id="space-menu-button" aria-expanded="false" aria-controls="space-menu">
+                        <span class="brand-mark small" aria-hidden="true"></span><span id="current-space">Privado</span><span class="icon" data-icon="down" aria-hidden="true"></span>
+                    </button>
+                    <div id="space-menu" class="popover" hidden aria-label="Cambiar de espacio">
+                        <button type="button" data-space="private"><span class="icon" data-icon="lock"></span><span>Privado</span><span class="icon space-check" data-icon="check"></span></button>
+                        <button type="button" data-space="hospital"><span class="icon" data-icon="building"></span><span id="hospital-option">Hospital</span><span class="icon space-check" data-icon="check"></span></button>
+                    </div>
+                </div>
+                <div class="search-field">
+                    <span class="icon" data-icon="search" aria-hidden="true"></span>
+                    <input type="search" id="global-search" aria-label="Buscar en este espacio" placeholder="Buscar pacientes…" autocomplete="off" maxlength="150">
+                    <button type="button" class="icon-button" id="search-clear" aria-label="Limpiar búsqueda" title="Limpiar búsqueda" data-icon="close" hidden></button>
+                </div>
+                <div class="header-actions">
+                    <button type="button" class="icon-button" id="stats-button" aria-label="Estadísticas" title="Estadísticas" data-icon="chart" aria-pressed="false"></button>
+                    <button type="button" class="icon-button avatar-button" id="account-button" aria-label="Configuración de perfil" title="Configuración de perfil"><span class="icon" data-icon="user"></span></button>
+                </div>
+            </header>
+
+            <div class="work-area" id="work-area">
+                <button type="button" class="drawer-backdrop" id="drawer-backdrop" aria-label="Cerrar lista de pacientes" tabindex="-1" hidden></button>
+                <aside class="patients-sidebar" id="patients-sidebar" aria-label="Lista de pacientes">
+                    <div class="sidebar-heading">
+                        <h2>Pacientes <span id="patient-count" class="count" aria-label="Cantidad de pacientes"></span></h2>
+                        <button type="button" class="icon-button" id="sidebar-close" aria-label="Cerrar lista de pacientes" title="Cerrar lista de pacientes" data-icon="panel"></button>
+                    </div>
+                    <div id="patient-list" class="patient-list"></div>
+                    <div class="sidebar-footer">
+                        <button type="button" class="primary" id="new-patient"><span class="icon" data-icon="plus"></span>Nuevo paciente</button>
+                    </div>
+                </aside>
+                <div id="sidebar-grip" class="sidebar-grip" role="separator" tabindex="0" aria-label="Ancho de la lista de pacientes" aria-controls="patients-sidebar" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="440" aria-valuenow="285"></div>
+                <button type="button" class="icon-button open-sidebar" id="sidebar-open" aria-label="Abrir lista de pacientes" title="Abrir lista de pacientes" data-icon="right"></button>
+                <div class="main-column">
+                    <div class="demo-banner" id="demo-banner" role="status" hidden>Demostración · Datos ficticios · Los cambios se descartan al salir.</div>
+                    <section class="clinical-content" id="patient-content" aria-label="Ficha del paciente"></section>
+                    <section class="clinical-content" id="stats-content" aria-label="Estadísticas de pacientes" hidden></section>
+                </div>
+            </div>
+            <section class="clinical-content search-content" id="search-content" aria-label="Resultados de búsqueda" hidden></section>
+        </section>
+
+        <section id="settings" class="settings" aria-label="Configuración" hidden>
+            <nav class="settings-nav" aria-label="Secciones de configuración">
+                <button type="button" class="back-button" id="settings-back"><span class="icon" data-icon="back"></span>Volver al cuaderno</button>
+                <h1>Configuración</h1>
+                <div id="settings-tabs">
+                    <button type="button" data-settings="profile"><span class="icon" data-icon="user"></span>Perfil</button>
+                    <button type="button" data-settings="appearance"><span class="icon" data-icon="palette"></span>Personalización</button>
+                    <button type="button" data-settings="spaces"><span class="icon" data-icon="building"></span>Espacios</button>
+                    <button type="button" data-settings="security"><span class="icon" data-icon="lock"></span>Seguridad</button>
+                </div>
+            </nav>
+            <main class="settings-content" id="settings-content" aria-label="Contenido de configuración"></main>
+        </section>
+
+        <dialog id="app-dialog" aria-labelledby="dialog-title">
+            <form id="dialog-form">
+                <div class="dialog-header">
+                    <h2 id="dialog-title"></h2>
+                    <button type="button" class="icon-button" id="dialog-close" aria-label="Cerrar" title="Cerrar" data-icon="close"></button>
+                </div>
+                <div class="dialog-body" id="dialog-body"></div>
+                <p id="dialog-error" class="notice error" role="alert" hidden></p>
+                <div class="dialog-actions" id="dialog-actions">
+                    <button type="button" class="plain" id="dialog-cancel">Cancelar</button>
+                    <button type="submit" class="primary" id="dialog-submit">Guardar</button>
+                </div>
+            </form>
+        </dialog>
+        <div class="toast" id="toast" role="status" hidden></div>
+    </div>
+    <noscript>Activá JavaScript para usar Pacientes.</noscript>
+</body>
+</html>
