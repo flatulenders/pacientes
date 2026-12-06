@@ -411,7 +411,8 @@ input::file-selector-button { border: 0; margin-right: .6rem; border-radius: 5px
 .archive-panel { padding: .95rem; }
 .archive-list { display: grid; gap: 7px; }
 .archived-item { justify-content: space-between; padding: .4rem .5rem .4rem .65rem; }
-.archived-item > span { overflow-wrap: anywhere; }
+.archived-item > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.archived-item > button { flex-shrink: 0; }
 
 dialog {
     width: min(570px, calc(100% - 28px));

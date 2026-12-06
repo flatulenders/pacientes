@@ -45,6 +45,7 @@ const icons = {
     folder: '<path d="M3 8V6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
     file: '<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>',
     edit: '<path d="m14.5 5.5 4 4M4 20l4.7-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z"/>',
+    transfer: '<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>',
     archive: '<rect x="3.5" y="4" width="17" height="4" rx="1"/><path d="M5 8v12h14V8m-9 4h4"/>',
     restore: '<path d="M4 11a8 8 0 1 1 1 6m-1-6V5m0 6h6m2-3v5l3 2"/>',
     eye: '<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.6"/>',
@@ -137,14 +138,51 @@ function friendlyError(error) {
 class CloudConnection {
     session = null;
     refreshing = null;
+    persistent = false;
+    onSessionLost = () => {};
+
+    readSaved(storage) {
+        try {
+            const saved = JSON.parse(window[storage].getItem(SESSION_KEY));
+            if (saved && typeof saved.access_token === "string" && typeof saved.refresh_token === "string"
+                && Number.isFinite(saved.expires_at)) return saved;
+        } catch {
+            // The browser can block access to storage.
+        }
+        return null;
+    }
 
     store(session) {
+        if (!session && this.persistent) {
+            const saved = this.readSaved("localStorage");
+            if (saved?.browserSession === this.session?.browserSession) {
+                try { localStorage.removeItem(SESSION_KEY); } catch { /* storage unavailable */ }
+            }
+        }
         this.session = session;
+        this.persistent = false;
+        if (session && !session.recovery && window.isSecureContext && location.protocol !== "file:") {
+            try {
+                localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+                this.persistent = true;
+            } catch { /* use this tab when persistent storage is unavailable */ }
+        }
         try {
-            if (session) sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+            if (session && !this.persistent) sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
             else sessionStorage.removeItem(SESSION_KEY);
         } catch {
             // The current tab can still operate if browser storage is unavailable.
+        }
+    }
+
+    syncSavedSession() {
+        if (!this.persistent) return;
+        const saved = this.readSaved("localStorage");
+        if (!saved || saved.browserSession !== this.session?.browserSession) {
+            this.store(null);
+            this.onSessionLost();
+        } else if (saved.refresh_token !== this.session.refresh_token) {
+            this.session = saved;
         }
     }
 
@@ -168,36 +206,57 @@ class CloudConnection {
         return result;
     }
 
-    setTokens(data, recovery = false) {
+    setTokens(data, recovery = false, browserSession = crypto.getRandomValues(new Uint32Array(4)).join("-")) {
         this.store({
             access_token: data.access_token, refresh_token: data.refresh_token,
             expires_at: Number(data.expires_at) || Math.floor(Date.now() / 1000) + (Number(data.expires_in) || 3600),
-            recovery
+            recovery, browserSession
         });
     }
 
     async token() {
+        this.syncSavedSession();
         const session = this.session;
         if (!session) throw new ApiError("Sesión requerida", 401);
         if (session.expires_at - Date.now() / 1000 > 45) return session.access_token;
         if (!this.refreshing) {
-            this.refreshing = this.request("/auth/v1/token?grant_type=refresh_token", {
-                method: "POST", body: { refresh_token: session.refresh_token }
-            }).then(data => {
-                if (this.session !== session) throw new ApiError("La sesión cambió", 401);
-                this.setTokens(data, session.recovery);
-                return this.session.access_token;
-            }).catch(error => {
-                if (this.session === session && [400, 401, 403].includes(error.status)) this.store(null);
-                throw error;
-            }).finally(() => { this.refreshing = null; });
+            const refresh = () => this.refreshSession(session.browserSession);
+            const pending = this.persistent && navigator.locks
+                ? navigator.locks.request(SESSION_KEY, refresh)
+                : refresh();
+            this.refreshing = pending.finally(() => { this.refreshing = null; });
         }
         return this.refreshing;
     }
 
+    async refreshSession(browserSession) {
+        this.syncSavedSession();
+        const session = this.session;
+        if (!session || session.browserSession !== browserSession) throw new ApiError("La sesión cambió", 401);
+        if (session.expires_at - Date.now() / 1000 > 45) return session.access_token;
+        let data;
+        try {
+            data = await this.request("/auth/v1/token?grant_type=refresh_token", {
+                method: "POST", body: { refresh_token: session.refresh_token }
+            });
+        } catch (error) {
+            this.syncSavedSession();
+            if (this.session?.browserSession === browserSession && this.session !== session) return this.session.access_token;
+            if (this.session === session && [400, 401, 403].includes(error.status)) this.store(null);
+            throw error;
+        }
+        this.syncSavedSession();
+        if (this.session?.browserSession !== browserSession) throw new ApiError("La sesión cambió", 401);
+        if (this.session === session) this.setTokens(data, session.recovery, browserSession);
+        return this.session.access_token;
+    }
+
     async authed(path, options = {}) {
-        const token = await this.token();
-        if (!this.session) throw new ApiError("Sesión requerida", 401);
+        const pending = this.token();
+        const browserSession = this.session?.browserSession;
+        const token = await pending;
+        this.syncSavedSession();
+        if (!this.session || this.session.browserSession !== browserSession) throw new ApiError("Sesión requerida", 401);
         return this.request(path, { ...options, token });
     }
 
@@ -215,16 +274,27 @@ class CloudConnection {
                 return { message };
             }
             this.setTokens(Object.fromEntries(fragment), true);
-        } else {
-            try { this.session = JSON.parse(sessionStorage.getItem(SESSION_KEY)); } catch { this.session = null; }
-        }
+        } else this.restoreSavedSession();
         if (!this.session) return {};
         try {
             const user = await this.authed("/auth/v1/user");
+            if (!this.session) return {};
             return { user, recovery: this.session.recovery };
         } catch (error) {
             if ([400, 401, 403].includes(error.status)) this.store(null);
             throw error;
+        }
+    }
+
+    restoreSavedSession() {
+        const tab = this.readSaved("sessionStorage");
+        const saved = tab?.recovery ? null : this.readSaved("localStorage");
+        if (saved && !saved.recovery && saved.browserSession) {
+            this.session = saved;
+            this.persistent = true;
+        } else if (tab) {
+            // Migrate the v2 session on first load, including its original expiration.
+            this.setTokens(tab, tab.recovery, tab.browserSession);
         }
     }
 
@@ -264,6 +334,9 @@ class CloudConnection {
     }
 
     async changePassword(user, currentPassword, newPassword) {
+        this.syncSavedSession();
+        const browserSession = this.session?.browserSession;
+        if (!browserSession) throw new ApiError("Sesión requerida", 401);
         let verifiedSession;
         try {
             verifiedSession = await this.passwordSession(user.email, currentPassword);
@@ -280,7 +353,9 @@ class CloudConnection {
                 method: "PUT", token, body: { current_password: currentPassword, password: newPassword }
             });
             updated = true;
-            this.setTokens(verifiedSession);
+            this.syncSavedSession();
+            if (this.session?.browserSession === browserSession) this.setTokens(verifiedSession, false, browserSession);
+            else updated = false;
         } finally {
             if (!updated && token) {
                 await this.request("/auth/v1/logout?scope=local", { method: "POST", token }).catch(() => {});
@@ -289,10 +364,13 @@ class CloudConnection {
     }
 
     async logout() {
+        this.syncSavedSession();
+        const browserSession = this.session?.browserSession;
         try {
             if (this.session) await this.authed("/auth/v1/logout?scope=local", { method: "POST" });
         } finally {
-            this.store(null);
+            this.syncSavedSession();
+            if (this.session?.browserSession === browserSession) this.store(null);
         }
     }
 
@@ -313,8 +391,11 @@ class CloudConnection {
 }
 
 const cloud = new CloudConnection();
+cloud.onSessionLost = () => {
+    if (state.user && !state.demo) showAuth("La sesión se cerró en este navegador.");
+};
 const encodedPath = path => path.split("/").map(encodeURIComponent).join("/");
-const patientColumns = "id,first_name,last_name,created_at,archived_at";
+const patientColumns = "id,first_name,last_name,created_at,archived_at,space";
 const noteColumns = "section,body,revision,updated_at";
 const profileColumns = Object.keys(profileDefaults).join(",");
 
@@ -356,6 +437,13 @@ const remoteRecords = {
     async savePatient(id, changes) {
         const [patient] = await cloud.table("p1_patients", { select: patientColumns, id: "eq." + id }, "PATCH", changes);
         if (!patient) throw new Error("La ficha ya no está disponible.");
+        return patient;
+    },
+    async movePatient(id, from, to) {
+        const [patient] = await cloud.table("p1_patients", {
+            select: patientColumns, id: "eq." + id, space: "eq." + from
+        }, "PATCH", { space: to });
+        if (!patient) throw new Error("La ficha ya no está en ese espacio. Actualizá la lista e intentá de nuevo.");
         return patient;
     },
     notes(id) {
@@ -460,6 +548,13 @@ function demoRecords() {
             const patient = { ...patients.get(id), ...changes };
             patients.set(id, patient);
             return patient;
+        },
+        async movePatient(id, from, to) {
+            const patient = patients.get(id);
+            if (!patient || patient.space !== from) throw new Error("La ficha ya no está en ese espacio.");
+            const moved = { ...patient, space: to };
+            patients.set(id, moved);
+            return moved;
         },
         async notes(id) { return [...notes.get(id).values()]; },
         async saveNote(id, section, body, revision) {
@@ -641,9 +736,12 @@ function handleAccessError(error) {
 
 async function signIn(user, demo = false) {
     const scope = ++state.epoch;
+    const browserSession = cloud.session?.browserSession;
     const records = demo ? demoRecords() : remoteRecords;
     const profile = await records.profile(user);
+    cloud.syncSavedSession();
     if (scope !== state.epoch) return;
+    if (!demo && cloud.session?.browserSession !== browserSession) throw new ApiError("La sesión cambió", 401);
     Object.assign(state, {
         user, demo, records, profile, space: "private", view: "record", patient: null, notes: {},
         patients: [], nodes: new Set(), phrase: "", settings: "", mobileOpen: false
@@ -940,6 +1038,7 @@ function renderPatient(status = "") {
     const actions = element("div", "record-actions");
     actions.append(
         iconButton("edit", "Editar nombre y apellido", () => editPatient(patient)),
+        iconButton("transfer", "Cambiar de espacio", () => changePatientSpace(patient)),
         iconButton("archive", "Archivar ficha", () => changeArchive(patient, true))
     );
     header.append(identity, actions);
@@ -1124,6 +1223,43 @@ function editNote(patient, section) {
                 renderPatient();
                 $("toggle-" + section.id)?.focus({ preventScroll: true });
                 toast("Cambios guardados.");
+            };
+        }
+    });
+}
+
+function changePatientSpace(patient) {
+    const from = patient.space;
+    const to = from === "private" ? "hospital" : "private";
+    const fromLabel = spaceName(from);
+    const toLabel = spaceName(to);
+    openDialog({
+        title: "Cambiar de espacio",
+        body: [
+            element("p", "", "La ficha de " + fullName(patient) + " pasará de " + fromLabel + " a " + toLabel + "."),
+            element("p", "", patient.archived_at
+                ? "Seguirá archivada y conservará sus notas y adjuntos."
+                : "Se moverá la ficha completa, con sus notas y adjuntos. No se creará una copia.")
+        ],
+        submitLabel: "Mover a " + toLabel,
+        submit: async () => {
+            const epoch = state.epoch;
+            await state.records.movePatient(patient.id, from, to);
+            return () => {
+                if (state.epoch !== epoch) return;
+                if (state.patient?.id === patient.id) {
+                    state.patient = null;
+                    state.recordReady = false;
+                    state.notes = {};
+                    state.nodes.clear();
+                    recordSequence += 1;
+                }
+                if (state.space === from) state.patients = state.patients.filter(row => row.id !== patient.id);
+                if (state.settings === "spaces") renderSettings();
+                if (state.view === "stats") loadStats();
+                if (state.phrase) setSearch($("global-search").value);
+                loadPatients();
+                toast("Ficha movida a " + toLabel + ".");
             };
         }
     });
@@ -1685,6 +1821,7 @@ async function loadArchive(list) {
             for (const patient of patients) {
                 const row = element("div", "archived-item");
                 row.append(element("span", "", fullName(patient) + " · " + spaceName(space)),
+                    iconButton("transfer", "Cambiar de espacio: " + fullName(patient), () => changePatientSpace(patient)),
                     iconButton("restore", "Restaurar ficha de " + fullName(patient), () => changeArchive(patient, false)));
                 list.append(row);
             }
@@ -1757,6 +1894,11 @@ function confirmLogout() {
 }
 
 function wireEvents() {
+    window.addEventListener("storage", event => {
+        if (event.storageArea === localStorage && (event.key === SESSION_KEY || event.key === null)) {
+            cloud.syncSavedSession();
+        }
+    });
     $("auth-form").addEventListener("submit", submitAuth);
     $("toggle-password").addEventListener("click", () => presentPassword($("auth-password").type === "password"));
     $("auth-switch").addEventListener("click", async () => {
